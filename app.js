@@ -116,6 +116,13 @@ function renderMarkers() {
   document.getElementById('spot-count').textContent = filtered.length;
 }
 
+function isPdfUrl(url) {
+  if (!url) return false;
+  return url.startsWith('data:application/pdf') ||
+    (url.includes('drive.google.com/file/d/') && url.includes('/preview')) ||
+    url.toLowerCase().endsWith('.pdf');
+}
+
 function renderSidebarList() {
   const container = document.getElementById('sidebar-cards-container');
   container.innerHTML = '';
@@ -139,7 +146,7 @@ function renderSidebarList() {
   const defaultImg = "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=400&q=80";
   let thumbSrc = defaultImg;
   if (item.imageUrl) {
-    if (item.imageUrl.startsWith('data:application/pdf')) {
+    if (isPdfUrl(item.imageUrl)) {
       // PDFの場合はPDFプレースホルダー画像
       thumbSrc = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="84" height="84" fill="%235a7343" viewBox="0 0 16 16"><path d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM9.5 1.5 13 5h-3.5V1.5zM4.5 9h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1zm0 2h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1z"/></svg>';
     } else {
@@ -357,14 +364,18 @@ function openDetailModal(id) {
   const body = document.getElementById('detail-modal-body');
 
   const defaultImg = "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=900&q=80";
-  const isPdf = item.imageUrl && item.imageUrl.startsWith('data:application/pdf');
+  const isPdf = isPdfUrl(item.imageUrl);
 
   let mediaHtml = '';
   if (isPdf) {
+    const isDataUri = item.imageUrl.startsWith('data:');
+    const linkAttrs = isDataUri
+      ? `download="${item.title}_資料.pdf"`
+      : `target="_blank" rel="noopener noreferrer"`;
     mediaHtml = `
       <div style="background:#f8faf6; border-bottom:1px solid rgba(0,0,0,0.16); padding:24px; text-align:center;">
-        <p style="font-size:1rem; font-weight:600; color:#111; margin-bottom:8px;">📄 添付PDF資料</p>
-        <a href="${item.imageUrl}" download="${item.title}_資料.pdf" class="btn btn-community" style="font-size:0.85rem; padding:8px 16px;">PDFをダウンロード・閲覧する</a>
+        <p style="font-size:1rem; font-weight:600; color:#111; margin-bottom:8px;">添付PDF資料</p>
+        <a href="${item.imageUrl}" ${linkAttrs} class="btn btn-community" style="font-size:0.85rem; padding:8px 16px;">PDFを閲覧・ダウンロードする</a>
       </div>
     `;
   } else {
@@ -565,6 +576,9 @@ function readFileAsDataUrl(file) {
   });
 }
 
+// プレビュー一時保持用（送信後はGoogleドライブURLへ置換）
+let selectedFilePreviewUrl = '';
+
 // ファイル（画像・PDF）選択ハンドラー
 async function handleFileSelected(e) {
   const rawFile = e.target.files[0];
@@ -599,32 +613,28 @@ async function handleFileSelected(e) {
     statusEl.textContent = `最適化完了: ${origMb}MB → ${compKb}KB`;
   }
 
-  // プレビュー表示用
-  const reader = new FileReader();
-  reader.onload = function(evt) {
-    const dataUrl = evt.target.result;
-    // Worker未設定時のプレビュー・一時保持用
-    document.getElementById('f-image').value = dataUrl;
+  // プレビュー表示用（f-imageには巨大なBase64を入れない）
+  const dataUrl = await readFileAsDataUrl(fileToUse);
+  selectedFilePreviewUrl = dataUrl;
 
-    const previewArea = document.getElementById('file-preview-area');
-    const previewImg = document.getElementById('file-preview-img');
-    const previewPdf = document.getElementById('file-preview-pdf');
+  const previewArea = document.getElementById('file-preview-area');
+  const previewImg = document.getElementById('file-preview-img');
+  const previewPdf = document.getElementById('file-preview-pdf');
 
-    previewArea.style.display = 'flex';
-    if (isImg) {
-      previewImg.src = dataUrl;
-      previewImg.style.display = 'block';
-      previewPdf.style.display = 'none';
-    } else {
-      previewImg.style.display = 'none';
-      previewPdf.style.display = 'block';
-    }
-  };
-  reader.readAsDataURL(fileToUse);
+  previewArea.style.display = 'flex';
+  if (isImg) {
+    previewImg.src = dataUrl;
+    previewImg.style.display = 'block';
+    previewPdf.style.display = 'none';
+  } else {
+    previewImg.style.display = 'none';
+    previewPdf.style.display = 'block';
+  }
 }
 
 function clearSelectedFile() {
   selectedFileObject = null;
+  selectedFilePreviewUrl = '';
   document.getElementById('f-file').value = '';
   document.getElementById('f-image').value = '';
   document.getElementById('file-preview-area').style.display = 'none';
@@ -647,6 +657,7 @@ function openEditModal(id) {
   if (!item) return;
 
   closeDetailModal();
+  clearSelectedFile();
 
   document.getElementById('f-edit-id').value = item.id;
   document.getElementById('form-modal-title').textContent = `「${item.title}」の文章・情報を編集する`;
@@ -661,7 +672,7 @@ function openEditModal(id) {
   document.getElementById('f-location-name').value = item.locationName || '';
   document.getElementById('f-lat').value = item.lat || '';
   document.getElementById('f-lng').value = item.lng || '';
-  document.getElementById('f-image').value = item.imageUrl || '';
+  document.getElementById('f-image').value = (item.imageUrl && !item.imageUrl.startsWith('data:')) ? item.imageUrl : '';
   document.getElementById('f-file').value = '';
   
   const previewArea = document.getElementById('file-preview-area');
@@ -669,7 +680,7 @@ function openEditModal(id) {
   const previewPdf = document.getElementById('file-preview-pdf');
   if (item.imageUrl) {
     previewArea.style.display = 'flex';
-    if (item.imageUrl.startsWith('data:application/pdf')) {
+    if (isPdfUrl(item.imageUrl)) {
       previewImg.style.display = 'none';
       previewPdf.style.display = 'block';
     } else {
@@ -723,6 +734,34 @@ function getCurrentLocation() {
   );
 }
 
+function generateNextId() {
+  let maxNum = 0;
+  toilets.forEach(t => {
+    const m = String(t.id || '').match(/^EX-(\d+)$/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  return `EX-${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+/**
+ * GASへCORS対応（Content-Type: text/plain）で送信し、実際の保存結果JSONを受け取る
+ */
+async function postToGas(payload) {
+  if (!GAS_API_URL) return null;
+  const res = await fetch(GAS_API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return await res.json();
+}
+
 async function handleSaveToiletForm(e) {
   e.preventDefault();
 
@@ -736,7 +775,7 @@ async function handleSaveToiletForm(e) {
   const locationName = document.getElementById('f-location-name').value.trim();
   const lat = parseFloat(document.getElementById('f-lat').value);
   const lng = parseFloat(document.getElementById('f-lng').value);
-  let imageUrl = document.getElementById('f-image').value.trim();
+  const inputImageUrl = document.getElementById('f-image').value.trim();
   
   const trouble = document.getElementById('f-trouble').value.trim();
   const action = document.getElementById('f-action').value.trim();
@@ -772,8 +811,11 @@ async function handleSaveToiletForm(e) {
   let fileDataToSend = null;
   if (selectedFileObject) {
     submitBtn.disabled = true;
-    submitBtn.textContent = '保存中...';
+    submitBtn.textContent = '写真・資料を保存中...';
     fileDataToSend = await readFileAsDataUrl(selectedFileObject);
+  } else if (GAS_API_URL) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'スプレッドシートへ保存中...';
   }
 
   const tags = tagsStr ? tagsStr.split(/[,、\s]+/).filter(Boolean) : [];
@@ -783,15 +825,17 @@ async function handleSaveToiletForm(e) {
     // 既存データの更新
     const idx = toilets.findIndex(t => t.id === editId);
     if (idx !== -1) {
+      const existingImgUrl = inputImageUrl || (toilets[idx].imageUrl && !toilets[idx].imageUrl.startsWith('data:') ? toilets[idx].imageUrl : '');
       const updatedItem = {
         ...toilets[idx],
         title,
         category,
         usageType,
+        categoryType: usageType === '山岳・山小屋' ? 'mountain' : (usageType === 'イベント・仮設' ? 'event' : (usageType === 'キャンプ場・宿泊' ? 'camp' : 'farm')),
         locationName,
         lat,
         lng,
-        imageUrl: imageUrl || toilets[idx].imageUrl,
+        imageUrl: selectedFilePreviewUrl || existingImgUrl || toilets[idx].imageUrl,
         summary: trouble.slice(0, 45) + (trouble.length > 45 ? '...' : ''),
         trouble,
         action,
@@ -811,21 +855,32 @@ async function handleSaveToiletForm(e) {
           contactUrl: contact || toilets[idx].practitioner?.contactUrl
         },
         updatedAt: todayStr,
-        status,
-        fileData: fileDataToSend // Googleドライブ保存用
+        status
       };
+
+      const gasPayload = {
+        ...updatedItem,
+        imageUrl: existingImgUrl,
+        fileData: fileDataToSend
+      };
+
+      let gasResult = null;
+      try {
+        gasResult = await postToGas(gasPayload);
+        if (gasResult && gasResult.status === 'error') {
+          throw new Error(gasResult.message || 'スプレッドシート保存エラー');
+        }
+        if (gasResult && gasResult.imageUrl) {
+          updatedItem.imageUrl = gasResult.imageUrl;
+        }
+      } catch (err) {
+        console.warn('GAS POST error', err);
+        alert(`スプレッドシートへの保存に失敗しました: ${err.message}`);
+      }
 
       toilets[idx] = updatedItem;
       saveToStorage();
-
-      if (GAS_API_URL) {
-        fetch(GAS_API_URL, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedItem)
-        }).catch(err => console.warn('GAS POST error', err));
-      }
+      clearSelectedFile();
 
       submitBtn.disabled = false;
       submitBtn.textContent = originalBtnText;
@@ -834,7 +889,11 @@ async function handleSaveToiletForm(e) {
       renderMarkers();
       initTipsView();
 
-      alert(`「${title}」の文章・情報を更新しました！`);
+      if (gasResult && gasResult.fileError) {
+        alert(`テキスト情報は保存されましたが、写真・PDFのGoogleドライブ保存でエラーが発生しました。\n\n詳細: ${gasResult.fileError}\n\nスプレッドシートの「拡張機能 > Apps Script」で「authorizeDrive」を実行してアクセス許可を行ってください。`);
+      } else {
+        alert(`「${title}」の文章・情報を更新しました！`);
+      }
       setTimeout(() => {
         openDetailModal(editId);
       }, 200);
@@ -843,7 +902,8 @@ async function handleSaveToiletForm(e) {
   }
 
   // 新規登録
-  const newId = `EX-${String(toilets.length + 1).padStart(3, '0')}`;
+  const newId = generateNextId();
+  const defaultImg = "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=900&q=80";
   const newToilet = {
     id: newId,
     title,
@@ -853,7 +913,7 @@ async function handleSaveToiletForm(e) {
     locationName,
     lat,
     lng,
-    imageUrl: imageUrl || "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&w=900&q=80",
+    imageUrl: selectedFilePreviewUrl || inputImageUrl || defaultImg,
     summary: trouble.slice(0, 45) + (trouble.length > 45 ? '...' : ''),
     trouble,
     action,
@@ -878,21 +938,32 @@ async function handleSaveToiletForm(e) {
       communityNote: "質問・対話はコミュニティまで"
     },
     updatedAt: todayStr,
-    status,
-    fileData: fileDataToSend // Googleドライブ保存用
+    status
   };
+
+  const gasPayload = {
+    ...newToilet,
+    imageUrl: inputImageUrl || '',
+    fileData: fileDataToSend
+  };
+
+  let gasResult = null;
+  try {
+    gasResult = await postToGas(gasPayload);
+    if (gasResult && gasResult.status === 'error') {
+      throw new Error(gasResult.message || 'スプレッドシート保存エラー');
+    }
+    if (gasResult && gasResult.imageUrl) {
+      newToilet.imageUrl = gasResult.imageUrl;
+    }
+  } catch (err) {
+    console.warn('GAS POST error', err);
+    alert(`スプレッドシートへの保存に失敗しました: ${err.message}`);
+  }
 
   toilets.unshift(newToilet);
   saveToStorage();
-
-  if (GAS_API_URL) {
-    fetch(GAS_API_URL, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newToilet)
-    }).catch(err => console.warn('GAS POST error', err));
-  }
+  clearSelectedFile();
 
   submitBtn.disabled = false;
   submitBtn.textContent = originalBtnText;
@@ -904,7 +975,11 @@ async function handleSaveToiletForm(e) {
   renderMarkers();
   initTipsView();
 
-  alert(`「${title}」の記録を登録しました！`);
+  if (gasResult && gasResult.fileError) {
+    alert(`テキスト情報は登録されましたが、写真・PDFのGoogleドライブ保存でエラーが発生しました。\n\n詳細: ${gasResult.fileError}\n\nスプレッドシートの「拡張機能 > Apps Script」で「authorizeDrive」を実行してアクセス許可を行ってください。`);
+  } else {
+    alert(`「${title}」の記録を登録しました！`);
+  }
 
   switchView('map');
   setTimeout(() => {
